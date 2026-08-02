@@ -1,21 +1,21 @@
 /**
  * RS3 Invention Tracker — Alt1 plugin entry point.
  *
- * Answers three questions, in the order a player actually asks them:
- *   Craft     — "I want 20 ancient weapon gizmo shells. What do I buy?"
- *   Component — "What is the cheapest source of Historic components?"
- *   Perks     — "Which materials give me Precise 4, and what will it cost?"
+ * Answers three questions:
+ *   What do I need?  — "I want 20 ancient weapon gizmo shells. What parts, how
+ *                       many, and what do I disassemble to get them?"
+ *   One component    — "What's the best thing to disassemble for Historic?"
+ *   Perks            — "Which materials give me Precise 4, and what are the odds?"
  *
- * The app is calculator-only: it declares no Alt1 permissions, never reads the
- * screen, and never sends input to the game. Its single network call is to the
- * wiki's Grand Exchange price API.
+ * Entirely offline: the dataset is baked in at build time and the app makes no
+ * network requests at all. It declares no Alt1 permissions, never reads the
+ * screen, and never sends input to the game.
  */
 
 import './styles.css';
 
 import datasetJson from './data/dataset.json';
 import type { Dataset } from './data/schema.ts';
-import { describeAge, loadPrices, type PriceSnapshot } from './api/prices.ts';
 import {
   DEFAULT_OPTIONS,
   DISASSEMBLIES_PER_HOUR,
@@ -25,7 +25,6 @@ import {
   rankComponentSources,
   type ComponentSource,
   type EngineOptions,
-  type PriceBasis,
 } from './engine/disassembly.ts';
 import {
   SLOT_COUNT,
@@ -39,11 +38,11 @@ const dataset = datasetJson as unknown as Dataset;
 
 /* ------------------------------------------------------------------ state */
 
+const SETTINGS_KEY = 'rs3inv.settings';
+
 interface Settings extends EngineOptions {
   inventionLevel: number;
 }
-
-const SETTINGS_KEY = 'rs3inv.settings';
 
 function loadSettings(): Settings {
   const defaults: Settings = { ...DEFAULT_OPTIONS, inventionLevel: 120 };
@@ -64,22 +63,10 @@ function saveSettings(): void {
 }
 
 const settings = loadSettings();
-let snapshot: PriceSnapshot = { prices: {}, volumes: {}, fetchedAt: 0, fromCache: false };
 
 /* ------------------------------------------------------------- formatting */
 
 const nf = new Intl.NumberFormat('en-GB');
-
-/** Compact gp: 1.2b / 340m / 12.4k / 850. */
-function gp(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '—';
-  const n = Math.round(value);
-  const abs = Math.abs(n);
-  if (abs >= 1e9) return `${(n / 1e9).toFixed(abs >= 1e10 ? 0 : 2)}b`;
-  if (abs >= 1e6) return `${(n / 1e6).toFixed(abs >= 1e7 ? 0 : 2)}m`;
-  if (abs >= 1e4) return `${(n / 1e3).toFixed(abs >= 1e5 ? 0 : 1)}k`;
-  return nf.format(n);
-}
 
 function pct(value: number, digits = 1): string {
   if (!Number.isFinite(value)) return '—';
@@ -103,23 +90,19 @@ function rarityBadge(rarity: string): string {
   return `<span class="badge rarity-${escapeHtml(rarity)}">${escapeHtml(rarity)}</span>`;
 }
 
-/** Describe how long buy limits will hold you up. */
-function describeAttainability(plan: { buyLimitWindows?: number; volumeShare?: number }): string {
-  const parts: string[] = [];
-  if (plan.buyLimitWindows !== undefined && plan.buyLimitWindows > 1) {
-    const hours = plan.buyLimitWindows * 4;
-    parts.push(
-      hours >= 48
-        ? `<span class="bad">${Math.round(hours / 24)} days of buy limit</span>`
-        : `<span class="warn">${plan.buyLimitWindows} buy-limit windows (${hours}h)</span>`,
-    );
-  }
-  if (plan.volumeShare !== undefined && plan.volumeShare > 0.25) {
-    parts.push(
-      `<span class="${plan.volumeShare > 1 ? 'bad' : 'warn'}">${pct(plan.volumeShare, 0)} of daily volume</span>`,
-    );
-  }
-  return parts.join(' · ');
+/**
+ * Warn when the Grand Exchange buy limit is the real obstacle.
+ *
+ * Buy limits ship in the dataset, so this needs no network access — and it is
+ * worth keeping even in a stripped-down tool, because "disassemble 25,000 of
+ * these" is useless advice if you can only buy 1,000 every four hours.
+ */
+function limitNote(plan: { itemsNeeded: number; buyLimitWindows?: number }): string {
+  if (plan.buyLimitWindows === undefined || plan.buyLimitWindows <= 1) return '';
+  const hours = plan.buyLimitWindows * 4;
+  return hours >= 48
+    ? ` <span class="bad">— buying takes ~${Math.round(hours / 24)} days at the buy limit</span>`
+    : ` <span class="warn">— ${plan.buyLimitWindows} buy-limit windows (~${hours}h)</span>`;
 }
 
 /* --------------------------------------------------------------- elements */
@@ -130,80 +113,28 @@ const $ = <T extends HTMLElement>(id: string): T => {
   return el as T;
 };
 
-/* --------------------------------------------------------- price loading */
-
-async function refreshPrices(force = false): Promise<void> {
-  const button = $('refresh');
-  const status = $('price-status');
-  button.classList.add('spinning');
-  status.textContent = 'loading prices…';
-  status.className = 'price-status';
-
-  snapshot = await loadPrices(force);
-
-  button.classList.remove('spinning');
-  const priced = Object.keys(snapshot.prices).length;
-  if (snapshot.error && priced === 0) {
-    status.textContent = 'prices unavailable';
-    status.className = 'price-status error';
-    status.title = snapshot.error;
-  } else {
-    const age = describeAge(snapshot.fetchedAt);
-    const stale = Date.now() - snapshot.fetchedAt > 15 * 60_000;
-    status.textContent = snapshot.error ? `cached ${age}` : `prices ${age}`;
-    status.className = `price-status${stale || snapshot.error ? ' stale' : ''}`;
-    status.title = snapshot.error
-      ? `Live refresh failed (${snapshot.error}). Showing cached prices from ${new Date(snapshot.fetchedAt).toLocaleString()}.`
-      : `${nf.format(priced)} items priced at ${new Date(snapshot.fetchedAt).toLocaleTimeString()}`;
-  }
-
-  renderActiveView();
-}
-
 /* ------------------------------------------------------------ source table */
 
-/**
- * Flag prices that come from an old trade.
- *
- * Most RS3 items trade rarely: the median price in /latest is a few hours old
- * and the slowest tenth is days old. An illiquid item can look like the
- * cheapest source purely because nobody has traded it recently, so the age has
- * to be visible on the row rather than buried in a global "prices updated"
- * label.
- */
-function stalenessMark(ageSeconds: number | undefined): string {
-  if (ageSeconds === undefined) return '';
-  const hours = ageSeconds / 3600;
-  if (hours < 6) return '';
-  const label = hours >= 48 ? `${Math.round(hours / 24)}d` : `${Math.round(hours)}h`;
-  const severity = hours >= 48 ? 'bad' : 'warn';
-  return ` <span class="${severity}" title="Last traded ${label} ago — this price may not be achievable">${label}</span>`;
-}
-
-/**
- * The table at the heart of the tool: every item that yields the material,
- * cheapest per component first.
- */
-function renderSourceTable(sources: ComponentSource[], required: number | undefined): string {
+/** Every item that yields the material, best first. */
+function renderSourceTable(sources: ComponentSource[], required: number): string {
   if (sources.length === 0) {
-    return '<p class="note warning">No priced source found for this component.</p>';
+    return '<p class="note warning">Nothing tradeable gives this component.</p>';
   }
 
   const rows = sources
     .map((source, index) => {
-      const plan = required !== undefined ? planAcquisition(source, required) : undefined;
+      const plan = planAcquisition(source, required);
       const y = source.yield;
       return `
         <tr class="${index === 0 ? 'best' : ''}">
           <td class="name">${escapeHtml(source.item.name)}${
-            y.viaSpecial ? ' <span class="badge rarity-ancient" title="Special material: rolled separately and unaffected by junk">special</span>' : ''
+            y.viaSpecial
+              ? ' <span class="badge rarity-ancient" title="Special material: rolled separately and unaffected by junk">special</span>'
+              : ''
           }</td>
-          <td class="num">${gp(source.unitPrice)}${stalenessMark(source.priceAgeSeconds)}</td>
           <td class="num">${pct(y.chance)}</td>
           <td class="num">${num(y.expectedPerDisassembly, 3)}</td>
-          <td class="num"><strong>${gp(source.costPerComponent)}</strong></td>
-          <td class="num optional">${plan ? nf.format(plan.itemsToBuy) : '—'}</td>
-          <td class="num optional">${plan ? gp(plan.estimatedCost) : '—'}</td>
+          <td class="num"><strong>${nf.format(plan.itemsNeeded)}</strong></td>
         </tr>`;
     })
     .join('');
@@ -212,20 +143,17 @@ function renderSourceTable(sources: ComponentSource[], required: number | undefi
     <table>
       <thead>
         <tr>
-          <th>Item</th>
-          <th title="Current Grand Exchange price">Price</th>
-          <th title="Chance of the component per material roll">Chance</th>
-          <th title="Expected components per disassembly, after junk">Per dis.</th>
-          <th title="Price divided by expected components — the number to compare">GP / comp</th>
-          <th class="optional" title="Items to buy to reach the amount you need">Buy</th>
-          <th class="optional" title="Estimated total cost">Cost</th>
+          <th>Disassemble this</th>
+          <th title="Chance of getting the component per material roll">Chance</th>
+          <th title="Components you get per disassembly, on average, after junk">Per dis.</th>
+          <th title="How many of the item you need">You need</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
     </table>`;
 }
 
-/* ------------------------------------------------------------- craft view */
+/* ------------------------------------------------------- what do I need? */
 
 let selectedRecipe = dataset.recipes.find((r) => r.name === 'Ancient weapon gizmo shell') ?? null;
 
@@ -234,47 +162,42 @@ function renderCraft(): void {
 
   if (!selectedRecipe) {
     out.innerHTML =
-      '<p class="placeholder">Search for something to make — a gizmo shell, an augmentor, a device.<br />The calculator works out every component it needs and the cheapest items to buy and disassemble for each.</p>';
+      '<p class="placeholder">Search for whatever you want to make.<br />You will get every part it needs, how many, and the best thing to disassemble for each.</p>';
     return;
   }
 
   const quantity = Math.max(1, Number(($('recipe-qty') as HTMLInputElement).value) || 1);
-  const plan = planRecipe(dataset, selectedRecipe, quantity, snapshot.prices, snapshot.volumes, settings);
-  const invention = selectedRecipe.skills.find((s) => s.skill.toLowerCase() === 'invention');
+  const plan = planRecipe(dataset, selectedRecipe, quantity, settings);
 
-  const requirements = plan.requirements
+  // The plain shopping list first — this is the answer most of the time.
+  const checklist = plan.requirements
+    .map(
+      (req) =>
+        `<li><strong>${nf.format(req.required)}</strong> &times; ${escapeHtml(req.materialName)} ${rarityBadge(req.rarity)}</li>`,
+    )
+    .join('');
+
+  const details = plan.requirements
     .map((req) => {
       const best = req.best;
-      const material = dataset.materials[req.materialKey];
-      const rarity = material?.rarity ?? 'common';
-
       const recommendation = best
         ? `<div class="card-body">
-             <div><strong>Buy ${nf.format(best.itemsToBuy)} &times; ${escapeHtml(best.source.item.name)}</strong>
-               &nbsp;<span class="dim">≈ ${gp(best.estimatedCost)}</span></div>
+             <div><strong>Disassemble ${nf.format(best.itemsNeeded)} &times; ${escapeHtml(best.source.item.name)}</strong>${limitNote(best)}</div>
              <div class="note">
-               ${num(best.disassembliesNeeded, 0)} disassemblies · about ${num(best.estimatedHours, 1)}h at ${nf.format(DISASSEMBLIES_PER_HOUR)}/h
-               ${describeAttainability(best) ? ` · ${describeAttainability(best)}` : ''}
+               ${num(best.source.yield.expectedPerDisassembly, 3)} per disassembly ·
+               about ${num(best.estimatedHours, 1)}h at ${nf.format(DISASSEMBLIES_PER_HOUR)}/h
              </div>
            </div>`
-        : '<div class="card-body"><p class="note warning">No priced source available for this component.</p></div>';
-
-      const excludedNote =
-        req.excluded.illiquid + req.excluded.noPrice + req.excluded.unknownChance > 0
-          ? `<p class="note">Excluded: ${req.excluded.noPrice} unpriced, ${req.excluded.illiquid} illiquid, ${req.excluded.unknownChance} with unrecorded chance.</p>`
-          : '';
+        : '<div class="card-body"><p class="note warning">Nothing tradeable gives this component.</p></div>';
 
       return `
         <div class="card">
           <div class="card-head">
-            <span class="card-title">${nf.format(req.required)} &times; ${escapeHtml(req.materialName)} ${rarityBadge(rarity)}</span>
+            <span class="card-title">${nf.format(req.required)} &times; ${escapeHtml(req.materialName)} ${rarityBadge(req.rarity)}</span>
             <span class="card-sub">${nf.format(req.perUnit)} each</span>
           </div>
           ${recommendation}
-          <div class="card-body">
-            ${renderSourceTable(req.sources, req.required)}
-            ${excludedNote}
-          </div>
+          <div class="card-body">${renderSourceTable(req.sources, req.required)}</div>
         </div>`;
     })
     .join('');
@@ -292,26 +215,21 @@ function renderCraft(): void {
         }</span>
       </div>
       <div class="card-body">
-        <div class="big">${gp(plan.totalEstimatedCost)}</div>
-        <div class="note">
-          Estimated total for the materials, buying the cheapest source of each.
-          ${invention?.experience ? `Crafting grants ${nf.format(invention.experience * quantity)} Invention xp.` : ''}
-        </div>
+        <ul class="checklist">${checklist}</ul>
         ${
-          plan.unpricedMaterials.length > 0
-            ? `<p class="note warning">Not included: ${plan.unpricedMaterials.map(escapeHtml).join(', ')} — no priced source found.</p>`
+          plan.unsourcedMaterials.length > 0
+            ? `<p class="note warning">No tradeable source for: ${plan.unsourcedMaterials.map(escapeHtml).join(', ')}.</p>`
             : ''
         }
         <p class="note">
-          Quantities are expected values. Disassembly is random, so buying this much lands you on target
-          <em>on average</em> — budget for variance.
+          Amounts below are averages — disassembly is random, so expect to need a bit more or less.
         </p>
       </div>
     </div>
-    ${requirements}`;
+    ${details}`;
 }
 
-/* --------------------------------------------------------- component view */
+/* --------------------------------------------------------- one component */
 
 let selectedComponent: string | null = null;
 
@@ -319,36 +237,27 @@ function renderComponent(): void {
   const out = $('component-output');
   if (!selectedComponent) {
     out.innerHTML =
-      '<p class="placeholder">Pick a component to see every item that can be disassembled for it, ranked by gp per component at current prices.</p>';
+      '<p class="placeholder">Pick a component to see everything that can be disassembled for it, best first.</p>';
     return;
   }
 
   const required = Math.max(1, Number(($('component-qty') as HTMLInputElement).value) || 1);
   const material = dataset.materials[selectedComponent];
-  const { sources, excluded } = rankComponentSources(
-    dataset,
-    selectedComponent,
-    snapshot.prices,
-    snapshot.volumes,
-    settings,
-  );
-
+  const { sources, excluded } = rankComponentSources(dataset, selectedComponent, settings);
   const best = chooseBestPlan(sources, required);
 
   out.innerHTML = `
     <div class="card summary">
       <div class="card-head">
-        <span class="card-title">${escapeHtml(material?.name ?? selectedComponent)} ${rarityBadge(material?.rarity ?? 'common')}</span>
-        <span class="card-sub">${sources.length} tradeable sources</span>
+        <span class="card-title">${nf.format(required)} &times; ${escapeHtml(material?.name ?? selectedComponent)} ${rarityBadge(material?.rarity ?? 'common')}</span>
+        <span class="card-sub">${sources.length} sources</span>
       </div>
       <div class="card-body">
         ${
           best
-            ? `<div class="big">${gp(best.source.costPerComponent)} <span class="card-sub">per component</span></div>
-               <div class="note">Cheapest: buy ${nf.format(best.itemsToBuy)} &times; ${escapeHtml(best.source.item.name)}
-                 for ${nf.format(required)} — about ${gp(best.estimatedCost)}.
-                 ${describeAttainability(best) ? ` ${describeAttainability(best)}` : ''}</div>`
-            : '<p class="note warning">No priced source available.</p>'
+            ? `<div class="big">${nf.format(best.itemsNeeded)} &times; ${escapeHtml(best.source.item.name)}</div>
+               <div class="note">${num(best.source.yield.expectedPerDisassembly, 3)} per disassembly${limitNote(best)}</div>`
+            : '<p class="note warning">Nothing tradeable gives this component.</p>'
         }
       </div>
     </div>
@@ -356,14 +265,15 @@ function renderComponent(): void {
       <div class="card-body">
         ${renderSourceTable(sources.slice(0, 40), required)}
         <p class="note">
-          Showing ${Math.min(40, sources.length)} of ${sources.length}.
-          Excluded: ${excluded.noPrice} unpriced, ${excluded.illiquid} illiquid, ${excluded.unknownChance} with unrecorded chance.
+          Showing ${Math.min(40, sources.length)} of ${sources.length}${
+            excluded.untradeable > 0 ? ` · ${excluded.untradeable} untradeable sources hidden` : ''
+          }.
         </p>
       </div>
     </div>`;
 }
 
-/* ------------------------------------------------------------- perks view */
+/* ------------------------------------------------------------------ perks */
 
 const perkTargets: PerkTarget[] = [];
 
@@ -384,56 +294,30 @@ function renderPerkChips(): void {
   });
 }
 
-/**
- * Cost per unit of each perk material, taken from the disassembly ranking, so
- * combination suggestions can be priced in gp.
- */
-function perkMaterialCosts(): Record<string, number> {
-  const costs: Record<string, number> = {};
-  for (const material of Object.values(dataset.perkMaterials)) {
-    if (material.name === 'Junk') {
-      costs[material.name] = 0;
-      continue;
-    }
-    const { sources } = rankComponentSources(
-      dataset,
-      material.key,
-      snapshot.prices,
-      snapshot.volumes,
-      settings,
-    );
-    const best = sources[0];
-    if (best) costs[material.name] = best.costPerComponent;
-  }
-  return costs;
-}
-
 function renderPerks(): void {
   const out = $('perk-output');
   if (perkTargets.length === 0) {
     out.innerHTML =
-      '<p class="placeholder">Add one or two perks you want. The solver searches material combinations, computes the exact odds of hitting them, and prices each combination using the cheapest disassembly source.</p>';
+      '<p class="placeholder">Add one or two perks you want. You will get the material combinations most likely to produce them, with exact odds.</p>';
     return;
   }
 
   const gizmoType = ($('perk-gizmo') as HTMLSelectElement).value as GizmoType;
   const kind = ($('perk-kind') as HTMLSelectElement).value as GizmoKind;
 
-  out.innerHTML = '<p class="placeholder">Solving…</p>';
+  out.innerHTML = '<p class="placeholder">Working it out…</p>';
 
-  // Yield to the browser so the "Solving…" text paints before we block.
+  // Yield to the browser so the placeholder paints before we block.
   setTimeout(() => {
-    const costs = perkMaterialCosts();
     const combos = findMaterialCombos(dataset, perkTargets, {
       gizmoType,
       kind,
       inventionLevel: settings.inventionLevel,
-      limit: 20,
-      materialCosts: costs,
+      limit: 15,
     });
 
     if (combos.length === 0) {
-      out.innerHTML = `<p class="note warning">No material combination produces ${perkTargets
+      out.innerHTML = `<p class="note warning">No material combination gives ${perkTargets
         .map((t) => `${escapeHtml(t.perk)} ${t.minRank}+`)
         .join(' and ')} on a ${kind} ${gizmoType} gizmo at Invention ${settings.inventionLevel}.</p>`;
       return;
@@ -452,8 +336,6 @@ function renderPerks(): void {
           <tr class="${index === 0 ? 'best' : ''}">
             <td class="name">${recipe}${equivalent}</td>
             <td class="num"><strong>${pct(combo.successRate)}</strong></td>
-            <td class="num optional">${gp(combo.cost)}</td>
-            <td class="num">${combo.costPerSuccess !== undefined ? gp(combo.costPerSuccess) : '—'}</td>
           </tr>`;
       })
       .join('');
@@ -468,20 +350,17 @@ function renderPerks(): void {
           <table>
             <thead>
               <tr>
-                <th>Materials</th>
-                <th title="Exact probability of hitting your targets in one gizmo">Odds</th>
-                <th class="optional" title="Cost to fill the gizmo once">Per try</th>
-                <th title="Expected gp spent per success">GP / success</th>
+                <th>Fill the gizmo with</th>
+                <th title="Chance of getting what you asked for, per gizmo">Odds</th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
           <p class="note">
-            Odds are computed exactly, not sampled. Material costs use the cheapest disassembly source
-            at current prices and exclude the gizmo shell itself.
+            Odds are exact, not estimated.
             ${
               kind === 'ancient'
-                ? '<br />In an ancient gizmo, non-ancient materials contribute only 80% as much, and the perk budget rolls an extra die.'
+                ? '<br />In an ancient gizmo, non-ancient materials only count for 80%.'
                 : ''
             }
           </p>
@@ -586,43 +465,44 @@ function showView(view: ViewName): void {
 
 /* ------------------------------------------------------------------- init */
 
-function applySettingsToInputs(): void {
-  $<HTMLInputElement>('opt-level').value = String(settings.inventionLevel);
-  $<HTMLInputElement>('opt-master').checked = settings.masterInvention;
-  $<HTMLSelectElement>('opt-basis').value = settings.priceBasis;
-  $<HTMLInputElement>('opt-liquid').checked = settings.minDailyVolume > 0;
+interface Alt1Api {
+  identifyAppUrl?: (url: string) => void;
 }
 
-function bindSettings(): void {
-  $('opt-level').addEventListener('change', (event) => {
-    const value = Number((event.target as HTMLInputElement).value);
+/**
+ * Tell Alt1 where our appconfig lives. Without this the "Add app" button never
+ * appears when the page is opened inside the Alt1 browser. Outside Alt1 the
+ * global is simply absent and the app runs as an ordinary web page.
+ */
+function announceToAlt1(): boolean {
+  const alt1 = (window as { alt1?: Alt1Api }).alt1;
+  if (!alt1) return false;
+  try {
+    alt1.identifyAppUrl?.(new URL('./appconfig.json', window.location.href).href);
+  } catch {
+    // Older Alt1 builds may not expose it; the app still works.
+  }
+  return true;
+}
+
+function bindInputs(): void {
+  const master = $<HTMLInputElement>('opt-master');
+  master.checked = settings.masterInvention;
+  master.addEventListener('change', () => {
+    settings.masterInvention = master.checked;
+    saveSettings();
+    renderActiveView();
+  });
+
+  const level = $<HTMLInputElement>('perk-level');
+  level.value = String(settings.inventionLevel);
+  level.addEventListener('change', () => {
+    const value = Number(level.value);
     settings.inventionLevel = Math.min(120, Math.max(1, Number.isFinite(value) ? value : 120));
-    ($('opt-level') as HTMLInputElement).value = String(settings.inventionLevel);
+    level.value = String(settings.inventionLevel);
     saveSettings();
-    renderActiveView();
+    renderPerks();
   });
-
-  $('opt-master').addEventListener('change', (event) => {
-    settings.masterInvention = (event.target as HTMLInputElement).checked;
-    saveSettings();
-    renderActiveView();
-  });
-
-  $('opt-basis').addEventListener('change', (event) => {
-    settings.priceBasis = (event.target as HTMLSelectElement).value as PriceBasis;
-    saveSettings();
-    renderActiveView();
-  });
-
-  $('opt-liquid').addEventListener('change', (event) => {
-    const on = (event.target as HTMLInputElement).checked;
-    settings.minDailyVolume = on ? 100 : 0;
-    settings.minBuyLimit = on ? 10 : 0;
-    saveSettings();
-    renderActiveView();
-  });
-
-  $('refresh').addEventListener('click', () => void refreshPrices(true));
 
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((tab) => {
     tab.addEventListener('click', () => showView(tab.dataset['view'] as ViewName));
@@ -645,7 +525,10 @@ function bindSearches(): void {
         .sort((a, b) => b.s - a.s)
         .map(({ recipe }) => ({
           label: recipe.name,
-          meta: recipe.materials.map((m) => `${m.quantity}× ${m.name}`).join(', ').slice(0, 60),
+          meta: recipe.materials
+            .map((m) => `${m.quantity}× ${m.name}`)
+            .join(', ')
+            .slice(0, 60),
           value: recipe.name,
         })),
     (value) => {
@@ -654,7 +537,7 @@ function bindSearches(): void {
     },
   );
 
-  // Only components that something can actually produce are worth offering.
+  // Only components something can actually produce are worth offering.
   const usableMaterials = Object.values(dataset.materials).filter((m) =>
     dataset.items.some(
       (item) =>
@@ -704,43 +587,16 @@ function bindSearches(): void {
   );
 }
 
-interface Alt1Api {
-  identifyAppUrl?: (url: string) => void;
-}
-
-/**
- * Tell Alt1 where our appconfig lives. Without this the "Add app" button never
- * appears when the page is opened inside the Alt1 browser. Outside Alt1 the
- * global is simply absent and the app runs as an ordinary web page.
- */
-function announceToAlt1(): boolean {
-  const alt1 = (window as { alt1?: Alt1Api }).alt1;
-  if (!alt1) return false;
-  try {
-    alt1.identifyAppUrl?.(new URL('./appconfig.json', window.location.href).href);
-  } catch {
-    // Older Alt1 builds may not expose it; the app still works.
-  }
-  return true;
-}
-
-function showDatasetInfo(inAlt1: boolean): void {
-  const built = new Date(dataset.meta.builtAt);
-  $('dataset-info').textContent =
-    `${nf.format(dataset.meta.tradeableItemCount)} tradeable items · ` +
-    `${nf.format(dataset.meta.recipeCount)} recipes · ` +
-    `data ${built.toLocaleDateString()}` +
-    (inAlt1 ? ' · Alt1' : '');
-}
-
 function main(): void {
   const inAlt1 = announceToAlt1();
-  applySettingsToInputs();
-  bindSettings();
+  bindInputs();
   bindSearches();
-  showDatasetInfo(inAlt1);
+  $('dataset-info').textContent =
+    `${nf.format(dataset.meta.recipeCount)} recipes · ` +
+    `${nf.format(dataset.meta.itemCount)} items · ` +
+    `data ${new Date(dataset.meta.builtAt).toLocaleDateString()}` +
+    (inAlt1 ? ' · Alt1' : '');
   showView('craft');
-  void refreshPrices();
 }
 
 main();

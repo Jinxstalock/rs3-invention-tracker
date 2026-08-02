@@ -435,10 +435,6 @@ export interface ComboCandidate {
   successRate: number;
   /** Probability of getting the targets and nothing else. */
   exactRate: number;
-  /** gp to fill the gizmo once, when material costs are known. */
-  cost?: number;
-  /** Expected gp spent per success. */
-  costPerSuccess?: number;
   /** Best single outcome label, for display. */
   topOutcome?: string;
   /**
@@ -453,11 +449,6 @@ export interface ComboSearchOptions {
   kind: GizmoKind;
   inventionLevel: number;
   limit: number;
-  /**
-   * gp per unit of each material, keyed by material name. Feed the disassembly
-   * ranking in here to get cost-aware suggestions.
-   */
-  materialCosts?: Record<string, number>;
   /** Restrict the filler/partner materials considered. */
   allowedMaterials?: string[];
 }
@@ -468,7 +459,7 @@ function satisfies(perks: Array<{ perk: string; rank: number }>, targets: PerkTa
 
 /**
  * Search material combinations for the ones most likely to produce the wanted
- * perk(s), ranked by success rate and by gp per success.
+ * perk(s), ranked by success rate.
  *
  * The full space (83 materials over 9 slots) cannot be enumerated, so the
  * search covers how players actually build gizmos: one or two distinct
@@ -554,24 +545,6 @@ export function findMaterialCombos(
       exactRate,
     };
     if (topOutcome) entry.topOutcome = topOutcome;
-
-    if (options.materialCosts) {
-      let cost = 0;
-      let priced = true;
-      for (const [material, count] of Object.entries(candidate.materials)) {
-        const unit = options.materialCosts[material];
-        if (unit === undefined) {
-          priced = false;
-          break;
-        }
-        cost += unit * count;
-      }
-      if (priced) {
-        entry.cost = cost;
-        entry.costPerSuccess = cost / successRate;
-      }
-    }
-
     scored.push(entry);
   }
 
@@ -606,8 +579,9 @@ export function findMaterialCombos(
 
   const deduped: ComboCandidate[] = [];
   for (const group of groups.values()) {
-    // Cheapest wins; unpriced combinations sort last.
-    group.sort((a, b) => (a.cost ?? Infinity) - (b.cost ?? Infinity));
+    // Prefer plain Junk as the filler — it is the easiest to obtain and makes
+    // the suggestion unambiguous.
+    group.sort((a, b) => Number(!('Junk' in a.materials)) - Number(!('Junk' in b.materials)));
     const best = group[0]!;
     if (group.length > 1) best.equivalentCount = group.length;
     deduped.push(best);
@@ -615,7 +589,7 @@ export function findMaterialCombos(
 
   deduped.sort((a, b) => {
     if (b.successRate !== a.successRate) return b.successRate - a.successRate;
-    return (a.costPerSuccess ?? Infinity) - (b.costPerSuccess ?? Infinity);
+    return b.exactRate - a.exactRate;
   });
   return deduped.slice(0, options.limit);
 }

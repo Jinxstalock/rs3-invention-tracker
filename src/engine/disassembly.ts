@@ -12,33 +12,13 @@
  *
  * A calculator that quietly gets these wrong is worse than no calculator, so
  * the unit tests pin both paths against worked examples.
+ *
+ * There is deliberately no pricing here. "Best source" means the best odds of
+ * getting the component — nothing in this module touches the Grand Exchange,
+ * so the whole tool works offline.
  */
 
-import type {
-  Dataset,
-  DatasetItem,
-  DatasetRecipe,
-} from '../data/schema.ts';
-
-/** A single item's latest prices, as returned by /api/v2/rs/latest. */
-export interface PriceQuote {
-  /** Most recent instant-BUY price — what you pay to buy now. */
-  high?: number;
-  highTime?: number;
-  /** Most recent instant-SELL price — what you get selling now. */
-  low?: number;
-  lowTime?: number;
-}
-
-export type PriceMap = Record<string, PriceQuote>;
-export type VolumeMap = Record<string, number>;
-
-/**
- * Which side of the book to cost items at.
- * You are BUYING items to disassemble, so `high` (instant-buy) is the honest
- * default; `low` is the optimistic "I'll wait for my offer" case.
- */
-export type PriceBasis = 'high' | 'low' | 'mid';
+import type { Dataset, DatasetItem, DatasetRecipe } from '../data/schema.ts';
 
 export interface EngineOptions {
   /**
@@ -46,18 +26,13 @@ export interface EngineOptions {
    * with common materials absorbing the difference.
    */
   masterInvention: boolean;
-  priceBasis: PriceBasis;
-  /** Drop items trading below this many units per day. 0 disables the filter. */
-  minDailyVolume: number;
-  /** Drop items whose 4-hour buy limit is below this. 0 disables the filter. */
-  minBuyLimit: number;
+  /** Exclude items that cannot be bought on the Grand Exchange. */
+  tradeableOnly: boolean;
 }
 
 export const DEFAULT_OPTIONS: EngineOptions = {
   masterInvention: false,
-  priceBasis: 'high',
-  minDailyVolume: 0,
-  minBuyLimit: 0,
+  tradeableOnly: true,
 };
 
 /** The wiki's throughput assumption for disassembly, used for time estimates. */
@@ -78,24 +53,6 @@ export function junkChancePercent(itemLevel: number): number {
   if (lv >= 90) return 0;
   if (lv >= 75) return JUNK_75_TO_89[Math.floor(lv)] ?? 0;
   return 100 - 1.1 * lv;
-}
-
-/** Pick the gp price for an item under the chosen basis. */
-export function priceOf(quote: PriceQuote | undefined, basis: PriceBasis): number | undefined {
-  if (!quote) return undefined;
-  const { high, low } = quote;
-  if (basis === 'high') return high ?? low;
-  if (basis === 'low') return low ?? high;
-  if (high !== undefined && low !== undefined) return (high + low) / 2;
-  return high ?? low;
-}
-
-/** How stale the quote is, in seconds, or undefined if unknown. */
-export function quoteAgeSeconds(quote: PriceQuote | undefined, now = Date.now()): number | undefined {
-  if (!quote) return undefined;
-  const times = [quote.highTime, quote.lowTime].filter((t): t is number => typeof t === 'number');
-  if (times.length === 0) return undefined;
-  return Math.max(0, Math.floor(now / 1000) - Math.max(...times));
 }
 
 export interface MaterialYield {
@@ -170,143 +127,112 @@ export function materialYield(
 export interface ComponentSource {
   item: DatasetItem;
   yield: MaterialYield;
-  /** gp paid per disassembly action (price x itemQty). */
-  pricePerDisassembly: number;
-  unitPrice: number;
-  /** The headline number: gp per unit of the wanted material. */
-  costPerComponent: number;
-  dailyVolume?: number;
+  /**
+   * Expected materials per ITEM consumed, which is the honest comparison when
+   * some items are disassembled several at a time.
+   */
+  perItem: number;
   buyLimit?: number;
-  /** Seconds since the price used was last observed. */
-  priceAgeSeconds?: number;
 }
 
 /**
- * Rank every tradeable item that can yield `materialKey`, cheapest first.
+ * Rank every item that can yield `materialKey`, best first.
  *
- * Items with no live price, no yield, or that fail the liquidity filters are
- * excluded — but the caller is told how many were dropped, because silently
+ * "Best" is the best ODDS — the highest chance of the component per roll.
+ *
+ * The obvious alternative, ranking by components-per-item, sounds better and
+ * is actively misleading without prices: it puts augmented top-tier gear and
+ * bulk crates first, so the tool ends up recommending three Elder rune swords
+ * over twenty-five thousand mithril javelins. Ties are therefore broken toward
+ * the LOWER item level, which is a decent stand-in for "cheaper and easier to
+ * get hold of" when we have no price to consult.
+ *
+ * Callers are told how many candidates were dropped, because silently
  * truncating a ranking reads as "this is everything" when it isn't.
  */
 export function rankComponentSources(
   dataset: Dataset,
   materialKey: string,
-  prices: PriceMap,
-  volumes: VolumeMap,
   options: EngineOptions = DEFAULT_OPTIONS,
-): { sources: ComponentSource[]; excluded: { noPrice: number; illiquid: number; unknownChance: number } } {
+): { sources: ComponentSource[]; excluded: { untradeable: number; unknownChance: number } } {
   const sources: ComponentSource[] = [];
-  const excluded = { noPrice: 0, illiquid: 0, unknownChance: 0 };
-  const now = Date.now();
+  const excluded = { untradeable: 0, unknownChance: 0 };
 
   for (const item of dataset.items) {
-    if (item.geId === undefined) continue;
-
     const y = materialYield(dataset, item, materialKey, options);
     if (y.expectedPerDisassembly <= 0) {
       if (y.chanceUnknown) excluded.unknownChance++;
       continue;
     }
-
-    const quote = prices[String(item.geId)];
-    const unitPrice = priceOf(quote, options.priceBasis);
-    if (unitPrice === undefined || unitPrice <= 0) {
-      excluded.noPrice++;
+    if (options.tradeableOnly && item.geId === undefined) {
+      excluded.untradeable++;
       continue;
     }
 
-    const dailyVolume = volumes[String(item.geId)];
-    if (options.minDailyVolume > 0 && (dailyVolume ?? 0) < options.minDailyVolume) {
-      excluded.illiquid++;
-      continue;
-    }
-    if (options.minBuyLimit > 0 && (item.buyLimit ?? 0) < options.minBuyLimit) {
-      excluded.illiquid++;
-      continue;
-    }
-
-    const pricePerDisassembly = unitPrice * item.itemQty;
     const source: ComponentSource = {
       item,
       yield: y,
-      unitPrice,
-      pricePerDisassembly,
-      costPerComponent: pricePerDisassembly / y.expectedPerDisassembly,
+      perItem: y.expectedPerDisassembly / Math.max(1, item.itemQty),
     };
-    if (dailyVolume !== undefined) source.dailyVolume = dailyVolume;
     if (item.buyLimit !== undefined) source.buyLimit = item.buyLimit;
-    const age = quoteAgeSeconds(quote, now);
-    if (age !== undefined) source.priceAgeSeconds = age;
-
     sources.push(source);
   }
 
-  sources.sort((a, b) => a.costPerComponent - b.costPerComponent);
+  sources.sort((a, b) => {
+    if (b.yield.chance !== a.yield.chance) return b.yield.chance - a.yield.chance;
+    // Same odds: prefer the lower-tier item, which is almost always the
+    // cheaper and more obtainable one.
+    if (a.item.level !== b.item.level) return a.item.level - b.item.level;
+    // Still tied: prefer the plain item over its upgraded variants. A high
+    // materials-per-disassembly is exactly what marks out "Elder rune
+    // platebody + 5" from "Elder rune platebody", and the upgrade costs far
+    // more than the extra materials are worth to someone bulk-disassembling.
+    if (a.item.compQty !== b.item.compQty) return a.item.compQty - b.item.compQty;
+    return a.item.name.length - b.item.name.length;
+  });
   return { sources, excluded };
 }
 
 export interface AcquisitionPlan {
   source: ComponentSource;
-  /** Materials still wanted from this source. */
+  /** Materials wanted from this source. */
   targetQuantity: number;
   /** Disassembly actions needed, in expectation. */
   disassembliesNeeded: number;
-  /** Items to buy — disassemblies x itemQty, rounded up. */
-  itemsToBuy: number;
-  estimatedCost: number;
+  /** Items to get hold of — the headline number. */
+  itemsNeeded: number;
   /** 4-hour buy-limit windows needed to acquire that many items. */
   buyLimitWindows?: number;
-  /** Share of one day's trade volume this represents. */
-  volumeShare?: number;
   estimatedHours: number;
 }
 
-/**
- * Turn "I need N of this material" into "buy this many of that item".
- *
- * Quantities are EXPECTED values — disassembly is random, so buying exactly
- * `itemsToBuy` lands you at the target on average, not reliably. The UI says so.
- */
+/** Turn "I need N of this material" into "get this many of that item". */
 export function planAcquisition(source: ComponentSource, targetQuantity: number): AcquisitionPlan {
   const disassembliesNeeded = targetQuantity / source.yield.expectedPerDisassembly;
-  const itemsToBuy = Math.ceil(disassembliesNeeded * source.item.itemQty);
+  const itemsNeeded = Math.ceil(disassembliesNeeded * source.item.itemQty);
   const plan: AcquisitionPlan = {
     source,
     targetQuantity,
     disassembliesNeeded,
-    itemsToBuy,
-    estimatedCost: itemsToBuy * source.unitPrice,
+    itemsNeeded,
     estimatedHours: disassembliesNeeded / DISASSEMBLIES_PER_HOUR,
   };
   if (source.buyLimit !== undefined && source.buyLimit > 0) {
-    plan.buyLimitWindows = Math.ceil(itemsToBuy / source.buyLimit);
-  }
-  if (source.dailyVolume !== undefined && source.dailyVolume > 0) {
-    plan.volumeShare = itemsToBuy / source.dailyVolume;
+    plan.buyLimitWindows = Math.ceil(itemsNeeded / source.buyLimit);
   }
   return plan;
 }
 
 /**
- * Pick the source that actually costs least for the quantity wanted.
- *
- * This is deliberately NOT just `sources[0]`. Cost-per-component is the right
- * way to COMPARE sources, but it ignores lumpiness: a crate yielding 100
- * components in one purchase can win on cost-per-component and still be the
- * more expensive choice when you only need 40, because you cannot buy 40% of a
- * crate. Ranking the recommendation by real total spend avoids telling someone
- * to spend 2.8m where 1.2m would do.
+ * The recommended source: the best odds, which is simply the top of the
+ * ranking. Kept as a named function so callers do not have to know that.
  */
 export function chooseBestPlan(
   sources: ComponentSource[],
   required: number,
 ): AcquisitionPlan | undefined {
-  let best: AcquisitionPlan | undefined;
-  for (const source of sources) {
-    const plan = planAcquisition(source, required);
-    if (!best || plan.estimatedCost < best.estimatedCost) best = plan;
-  }
-  return best;
+  const source = sources[0];
+  return source ? planAcquisition(source, required) : undefined;
 }
 
 export interface RecipeRequirement {
@@ -317,11 +243,11 @@ export interface RecipeRequirement {
   /** Per single output. */
   perUnit: number;
   rarity: string;
-  /** Cheapest sources, best first. */
+  /** Best sources, best first. */
   sources: ComponentSource[];
-  /** The recommended buy, based on the cheapest viable source. */
+  /** The recommended item to disassemble. */
   best?: AcquisitionPlan;
-  excluded: { noPrice: number; illiquid: number; unknownChance: number };
+  excluded: { untradeable: number; unknownChance: number };
 }
 
 export interface RecipePlan {
@@ -329,42 +255,28 @@ export interface RecipePlan {
   /** How many of the product to make. */
   quantity: number;
   requirements: RecipeRequirement[];
-  /** Sum of the recommended buys. Undefined components are excluded. */
-  totalEstimatedCost: number;
-  /** Requirements with no priced source at all. */
-  unpricedMaterials: string[];
+  /** Requirements nothing tradeable can supply. */
+  unsourcedMaterials: string[];
 }
 
 /**
- * The headline feature: pick a recipe and a quantity, get a shopping list.
- *
- * For each material the recipe needs, this finds every item that yields it,
- * ranks them by gp per component at live prices, and works out how many of the
- * cheapest one to buy.
+ * The headline feature: pick a recipe and a quantity, get the full list of
+ * components you need and the best item to disassemble for each.
  */
 export function planRecipe(
   dataset: Dataset,
   recipe: DatasetRecipe,
   quantity: number,
-  prices: PriceMap,
-  volumes: VolumeMap,
   options: EngineOptions = DEFAULT_OPTIONS,
-  sourcesPerMaterial = 12,
+  sourcesPerMaterial = 10,
 ): RecipePlan {
   const crafts = Math.max(1, Math.ceil(quantity / Math.max(1, recipe.outputQty)));
   const requirements: RecipeRequirement[] = [];
-  const unpricedMaterials: string[] = [];
-  let totalEstimatedCost = 0;
+  const unsourcedMaterials: string[] = [];
 
   for (const material of recipe.materials) {
     const required = material.quantity * crafts;
-    const { sources, excluded } = rankComponentSources(
-      dataset,
-      material.key,
-      prices,
-      volumes,
-      options,
-    );
+    const { sources, excluded } = rankComponentSources(dataset, material.key, options);
 
     const requirement: RecipeRequirement = {
       materialKey: material.key,
@@ -379,17 +291,16 @@ export function planRecipe(
     const best = chooseBestPlan(sources, required);
     if (best) {
       requirement.best = best;
-      totalEstimatedCost += best.estimatedCost;
       // Surface the recommended source even when it did not make the top slice.
       if (!requirement.sources.includes(best.source)) requirement.sources.unshift(best.source);
     } else {
-      unpricedMaterials.push(material.name);
+      unsourcedMaterials.push(material.name);
     }
 
     requirements.push(requirement);
   }
 
-  return { recipe, quantity, requirements, totalEstimatedCost, unpricedMaterials };
+  return { recipe, quantity, requirements, unsourcedMaterials };
 }
 
 /**

@@ -10,61 +10,26 @@
     <div id="app">
       <header class="topbar">
         <h1>Invention Tracker</h1>
-        <div class="status">
-          <span id="price-status" class="price-status" title="Grand Exchange price freshness">
-            loading prices…
-          </span>
-          <button id="refresh" type="button" class="icon-btn" title="Refresh prices">&#x21bb;</button>
-        </div>
+        <label class="check" title="Master Invention raises uncommon, rare and ancient material chances by 20%.">
+          <input id="opt-master" type="checkbox" />
+          Master Invention
+        </label>
       </header>
 
       <nav class="tabs" role="tablist">
-        <button class="tab" role="tab" data-view="craft" aria-selected="true">Craft</button>
-        <button class="tab" role="tab" data-view="component" aria-selected="false">Component</button>
+        <button class="tab" role="tab" data-view="craft" aria-selected="true">What do I need?</button>
+        <button class="tab" role="tab" data-view="component" aria-selected="false">One component</button>
         <button class="tab" role="tab" data-view="perks" aria-selected="false">Perks</button>
       </nav>
 
-      <section class="settings">
-        <label>
-          Invention level
-          <input id="opt-level" type="number" min="1" max="120" step="1" value="120" />
-        </label>
-        <label class="check">
-          <input id="opt-master" type="checkbox" />
-          Master Invention
-          <span
-            class="hint"
-            title="Raises uncommon, rare and ancient material chances by 20%. Common materials absorb the difference."
-            >?</span
-          >
-        </label>
-        <label>
-          Price
-          <select id="opt-basis">
-            <option value="high">Instant buy</option>
-            <option value="low">Instant sell</option>
-            <option value="mid">Midpoint</option>
-          </select>
-        </label>
-        <label class="check">
-          <input id="opt-liquid" type="checkbox" checked />
-          Hide illiquid
-          <span
-            class="hint"
-            title="Hides items trading under 100 per day or with a buy limit under 10 per 4 hours. The cheapest item per component is useless if you cannot actually buy it."
-            >?</span
-          >
-        </label>
-      </section>
-
       <main>
-        <!-- Craft: pick a recipe and a quantity, get a shopping list. -->
+        <!-- Craft: pick a recipe and a quantity, get the full parts list. -->
         <section id="view-craft" class="view">
           <div class="row">
             <input
               id="recipe-search"
               type="search"
-              placeholder="What do you want to make? e.g. Ancient weapon gizmo shell"
+              placeholder="What are you making? e.g. Ancient weapon gizmo shell"
               autocomplete="off"
             />
             <label class="qty">
@@ -76,7 +41,7 @@
           <div id="craft-output" class="output"></div>
         </section>
 
-        <!-- Component: rank every source of one material. -->
+        <!-- Component: best sources for one material. -->
         <section id="view-component" class="view" hidden>
           <div class="row">
             <input
@@ -111,6 +76,10 @@
                 <option value="standard">Standard (5)</option>
                 <option value="ancient">Ancient (9)</option>
               </select>
+            </label>
+            <label>
+              Invention lvl
+              <input id="perk-level" type="number" min="1" max="120" step="1" value="120" />
             </label>
           </div>
           <div class="row">

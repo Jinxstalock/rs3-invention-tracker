@@ -324,20 +324,6 @@ describe('findMaterialCombos', () => {
     for (const c of combos) expect(c.slots).toHaveLength(5);
   });
 
-  it('costs combinations when material prices are supplied', () => {
-    const combos = findMaterialCombos(dataset, [{ perk: 'Precise', minRank: 1 }], {
-      gizmoType: 'weapon',
-      kind: 'standard',
-      inventionLevel: 120,
-      limit: 5,
-      allowedMaterials: ['Precise components', 'Junk'],
-      materialCosts: { 'Precise components': 1000, Junk: 0 },
-    });
-    const priced = combos.find((c) => c.cost !== undefined);
-    expect(priced).toBeDefined();
-    expect(priced!.costPerSuccess).toBeGreaterThan(0);
-  });
-
   it('returns nothing for a perk no material provides', () => {
     expect(
       findMaterialCombos(dataset, [{ perk: 'Not A Perk', minRank: 1 }], {

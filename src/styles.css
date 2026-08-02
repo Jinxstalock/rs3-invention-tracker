@@ -65,6 +65,16 @@ body {
   flex: 0 0 auto;
 }
 
+.topbar .check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .topbar h1 {
   margin: 0;
   font-size: 14px;
@@ -73,51 +83,19 @@ body {
   white-space: nowrap;
 }
 
-.status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 
-.price-status {
-  font-size: 11px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
 
-.price-status.stale {
-  color: var(--warn);
-}
 
-.price-status.error {
-  color: var(--bad);
-}
 
-.icon-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  border-radius: 4px;
-  cursor: pointer;
-  padding: 2px 7px;
-  font-size: 13px;
-  line-height: 1.2;
-}
 
-.icon-btn:hover {
-  color: var(--text);
-  border-color: var(--accent-dim);
-}
 
-.icon-btn.spinning {
-  animation: spin 0.8s linear infinite;
-}
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+
+
+
+
+
+
 
 /* ---- Tabs ---- */
 
@@ -349,6 +327,28 @@ main {
   font-size: 16px;
   font-weight: 600;
   color: var(--accent);
+}
+
+/* The plain "here is what you need" list — the answer most of the time. */
+.checklist {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist li {
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(42, 50, 60, 0.4);
+  font-size: 13px;
+}
+
+.checklist li:last-child {
+  border-bottom: none;
+}
+
+.checklist strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- Tables ---- */

@@ -11,10 +11,8 @@ import {
   materialYield,
   planAcquisition,
   planRecipe,
-  priceOf,
   rankComponentSources,
   type EngineOptions,
-  type PriceMap,
 } from '../src/engine/disassembly.ts';
 
 /** A tiny hand-built dataset so the maths is checkable by hand. */
@@ -165,107 +163,118 @@ describe('materialYield — special materials', () => {
   });
 });
 
-describe('priceOf', () => {
-  it('defaults to the instant-buy side, because you are buying', () => {
-    expect(priceOf({ high: 100, low: 80 }, 'high')).toBe(100);
-    expect(priceOf({ high: 100, low: 80 }, 'low')).toBe(80);
-    expect(priceOf({ high: 100, low: 80 }, 'mid')).toBe(90);
-  });
-
-  it('falls back to whichever side exists', () => {
-    expect(priceOf({ low: 80 }, 'high')).toBe(80);
-    expect(priceOf({ high: 100 }, 'low')).toBe(100);
-    expect(priceOf(undefined, 'high')).toBeUndefined();
-  });
-});
-
 describe('rankComponentSources', () => {
   const ds = (): Dataset => {
     const d = fixture();
     d.items = [
-      baseItem({ name: 'Cheap', geId: 1, level: 90, junk: 0, buyLimit: 100 }),
-      baseItem({ name: 'Pricey', geId: 2, level: 90, junk: 0, buyLimit: 100 }),
-      baseItem({ name: 'Untradeable', geId: undefined }),
-      baseItem({ name: 'Unpriced', geId: 99, level: 90, junk: 0 }),
+      baseItem({ name: 'Poor', geId: 1, level: 50, junk: 45 }),
+      baseItem({ name: 'Good', geId: 2, level: 90, junk: 0 }),
+      baseItem({ name: 'Untradeable', geId: undefined, level: 90, junk: 0 }),
     ];
     return d;
   };
 
-  const prices: PriceMap = {
-    '1': { high: 100 },
-    '2': { high: 1000 },
-  };
-
-  it('sorts cheapest cost-per-component first', () => {
-    const { sources } = rankComponentSources(ds(), 'strong', prices, {}, DEFAULT_OPTIONS);
-    expect(sources.map((s) => s.item.name)).toEqual(['Cheap', 'Pricey']);
-    // 100 gp / (0.2 * 2) = 250
-    expect(sources[0]!.costPerComponent).toBeCloseTo(250, 10);
-  });
-
-  it('excludes untradeable and unpriced items, and counts them', () => {
-    const { sources, excluded } = rankComponentSources(ds(), 'strong', prices, {}, DEFAULT_OPTIONS);
-    expect(sources).toHaveLength(2);
-    expect(excluded.noPrice).toBe(1);
-  });
-
-  it('honours the liquidity filters', () => {
-    const volumes = { '1': 5, '2': 100000 };
-    const { sources } = rankComponentSources(ds(), 'strong', prices, volumes, {
-      ...DEFAULT_OPTIONS,
-      minDailyVolume: 1000,
-    });
-    // "Cheap" is cheapest but barely trades, so it is filtered out.
-    expect(sources.map((s) => s.item.name)).toEqual(['Pricey']);
-  });
-
-  it('accounts for items consumed in bulk via itemQty', () => {
+  it('ranks by odds, not by yield', () => {
     const d = ds();
-    d.items = [baseItem({ name: 'Bulk', geId: 1, level: 90, junk: 0, itemQty: 10 })];
-    const { sources } = rankComponentSources(d, 'strong', prices, {}, DEFAULT_OPTIONS);
-    // 10 items at 100 gp each per disassembly = 1000 gp / 0.4 mats
-    expect(sources[0]!.pricePerDisassembly).toBe(1000);
-    expect(sources[0]!.costPerComponent).toBeCloseTo(2500, 10);
+    // 'Blade' has a better chance (30%) than 'strong' (20%) in the fixture.
+    d.items = [
+      baseItem({ name: 'BetterOdds', geId: 1, level: 90, junk: 0 }),
+      baseItem({ name: 'WorseOdds', geId: 2, level: 90, junk: 0 }),
+    ];
+    const blade = rankComponentSources(d, 'blade').sources[0]!;
+    const strong = rankComponentSources(d, 'strong').sources[0]!;
+    expect(blade.yield.chance).toBeGreaterThan(strong.yield.chance);
+  });
+
+  /**
+   * Regression: ranking by components-per-item recommended three Elder rune
+   * swords over twenty-five thousand mithril javelins. Without prices, the
+   * high-yield item is nearly always the wildly expensive one, so equal odds
+   * must resolve toward the lower-tier item.
+   */
+  it('breaks ties toward the cheaper, lower-level item', () => {
+    const d = ds();
+    const { sources } = rankComponentSources(d, 'strong');
+    // 'Poor' is level 50, 'Good' is level 90; both have the same 20% chance.
+    expect(sources.map((s) => s.item.name)).toEqual(['Poor', 'Good']);
+    expect(sources[0]!.yield.chance).toBeCloseTo(sources[1]!.yield.chance, 10);
+    // The lower-tier pick genuinely yields less per disassembly — that is the
+    // trade being made deliberately.
+    expect(sources[0]!.yield.expectedPerDisassembly).toBeLessThan(
+      sources[1]!.yield.expectedPerDisassembly,
+    );
+  });
+
+  it('prefers the plain item over its upgraded variant at equal odds and level', () => {
+    const d = fixture();
+    d.items = [
+      baseItem({ name: 'Elder rune platebody + 5', geId: 1, level: 90, junk: 0, compQty: 288 }),
+      baseItem({ name: 'Elder rune platebody', geId: 2, level: 90, junk: 0, compQty: 4 }),
+    ];
+    const { sources } = rankComponentSources(d, 'strong');
+    expect(sources[0]!.item.name).toBe('Elder rune platebody');
+  });
+
+  it('excludes untradeable items by default and counts them', () => {
+    const { sources, excluded } = rankComponentSources(ds(), 'strong');
+    expect(sources).toHaveLength(2);
+    expect(excluded.untradeable).toBe(1);
+  });
+
+  it('can include untradeable items when asked', () => {
+    const { sources } = rankComponentSources(ds(), 'strong', {
+      ...DEFAULT_OPTIONS,
+      tradeableOnly: false,
+    });
+    expect(sources).toHaveLength(3);
+  });
+
+  it('reports yield per item consumed, not per action, for bulk items', () => {
+    const d = fixture();
+    d.items = [
+      // Same yield per action, but consumes 10 items to get it.
+      baseItem({ name: 'Bulk', geId: 1, level: 90, junk: 0, itemQty: 10 }),
+      baseItem({ name: 'Single', geId: 2, level: 90, junk: 0, itemQty: 1 }),
+    ];
+    const { sources } = rankComponentSources(d, 'strong');
+    const bulk = sources.find((s) => s.item.name === 'Bulk')!;
+    const single = sources.find((s) => s.item.name === 'Single')!;
+    expect(single.perItem).toBeCloseTo(0.4, 10);
+    expect(bulk.perItem).toBeCloseTo(0.04, 10);
+    // And that feeds the item count you are told to buy.
+    expect(planAcquisition(bulk, 40).itemsNeeded).toBe(1000);
+    expect(planAcquisition(single, 40).itemsNeeded).toBe(100);
+  });
+});
+
+describe('planAcquisition', () => {
+  it('converts a material target into a number of items', () => {
+    const d = fixture();
+    d.items = [baseItem({ name: 'Src', geId: 1, level: 90, junk: 0, buyLimit: 100 })];
+    const { sources } = rankComponentSources(d, 'strong');
+    const plan = planAcquisition(sources[0]!, 400);
+
+    // 0.4 per disassembly -> 1000 disassemblies -> 1000 items
+    expect(plan.disassembliesNeeded).toBeCloseTo(1000, 10);
+    expect(plan.itemsNeeded).toBe(1000);
+    expect(plan.buyLimitWindows).toBe(10); // 1000 / 100 per 4h
+  });
+
+  it('rounds up — you cannot disassemble a fraction of an item', () => {
+    const d = fixture();
+    d.items = [baseItem({ name: 'Src', geId: 1, level: 90, junk: 0 })];
+    const { sources } = rankComponentSources(d, 'strong');
+    expect(planAcquisition(sources[0]!, 1).itemsNeeded).toBe(3); // 1/0.4 = 2.5 -> 3
   });
 });
 
 describe('chooseBestPlan', () => {
   /**
-   * Regression: a bulk item can win on cost-per-component and still cost more
-   * in practice, because you cannot buy a fraction of it. Recommending by
-   * cost-per-component told players to spend 2.8m on a 100-component crate when
-   * they needed 40 and 1.2m of a cheaper source would do.
+   * Regression: rounding matters at small quantities. Needing 40 of something a
+   * crate supplies 100 of costs exactly one crate, which is genuinely fewer
+   * items than a thousand of a low-yield source.
    */
-  it('prefers real total cost over cost-per-component for lumpy sources', () => {
-    const d = fixture();
-    d.items = [
-      // Crate: one purchase yields 100, at 280 gp per component.
-      baseItem({
-        name: 'Crate',
-        geId: 1,
-        level: 90,
-        junk: 0,
-        category: '',
-        compQty: 0,
-        specials: [{ key: 'strong', quantity: 100, chance: 1 }],
-      }),
-      // Trickle: 0.4 per disassembly at 290 gp per component — nominally worse.
-      baseItem({ name: 'Trickle', geId: 2, level: 90, junk: 0 }),
-    ];
-    const prices: PriceMap = { '1': { high: 28_000 }, '2': { high: 116 } };
-
-    const { sources } = rankComponentSources(d, 'strong', prices, {}, DEFAULT_OPTIONS);
-    // The crate does rank first on cost per component.
-    expect(sources[0]!.item.name).toBe('Crate');
-    expect(sources[0]!.costPerComponent).toBeLessThan(sources[1]!.costPerComponent);
-
-    // But for 40 components the trickle is genuinely cheaper overall.
-    const best = chooseBestPlan(sources, 40)!;
-    expect(best.source.item.name).toBe('Trickle');
-    expect(best.estimatedCost).toBeLessThan(28_000);
-  });
-
-  it('still picks the bulk source when the quantity justifies it', () => {
+  it('accounts for rounding at small quantities', () => {
     const d = fixture();
     d.items = [
       baseItem({
@@ -279,36 +288,13 @@ describe('chooseBestPlan', () => {
       }),
       baseItem({ name: 'Trickle', geId: 2, level: 90, junk: 0 }),
     ];
-    const prices: PriceMap = { '1': { high: 28_000 }, '2': { high: 116 } };
-    const { sources } = rankComponentSources(d, 'strong', prices, {}, DEFAULT_OPTIONS);
-    expect(chooseBestPlan(sources, 1000)!.source.item.name).toBe('Crate');
+    const { sources } = rankComponentSources(d, 'strong');
+    expect(chooseBestPlan(sources, 40)!.source.item.name).toBe('Crate');
+    expect(chooseBestPlan(sources, 40)!.itemsNeeded).toBe(1);
   });
 
   it('returns undefined when there are no sources', () => {
     expect(chooseBestPlan([], 10)).toBeUndefined();
-  });
-});
-
-describe('planAcquisition', () => {
-  it('converts a material target into an item shopping quantity', () => {
-    const d = fixture();
-    d.items = [baseItem({ name: 'Src', geId: 1, level: 90, junk: 0, buyLimit: 100 })];
-    const { sources } = rankComponentSources(d, 'strong', { '1': { high: 100 } }, { '1': 50_000 });
-    const plan = planAcquisition(sources[0]!, 400);
-
-    // expected 0.4 per disassembly -> 1000 disassemblies -> 1000 items
-    expect(plan.disassembliesNeeded).toBeCloseTo(1000, 10);
-    expect(plan.itemsToBuy).toBe(1000);
-    expect(plan.estimatedCost).toBe(100_000);
-    expect(plan.buyLimitWindows).toBe(10); // 1000 / 100 per 4h
-    expect(plan.volumeShare).toBeCloseTo(0.02, 10);
-  });
-
-  it('rounds items up — you cannot buy a fraction of an item', () => {
-    const d = fixture();
-    d.items = [baseItem({ name: 'Src', geId: 1, level: 90, junk: 0 })];
-    const { sources } = rankComponentSources(d, 'strong', { '1': { high: 7 } }, {});
-    expect(planAcquisition(sources[0]!, 1).itemsToBuy).toBe(3); // 1/0.4 = 2.5 -> 3
   });
 });
 
@@ -329,23 +315,16 @@ describe('planRecipe against the shipped dataset', () => {
     expect(mats).toEqual({ blade: 20, historic: 20, classic: 2, strong: 2 });
   });
 
-  it('finds priced sources for every material of that recipe', () => {
+  it('finds a source for every material of that recipe', () => {
     const recipe = dataset.recipes.find((r) => r.name === 'Ancient weapon gizmo shell')!;
+    const plan = planRecipe(dataset, recipe, 20);
 
-    // Price every tradeable item at a flat 1000gp so the test does not depend
-    // on live market data; we are asserting reachability, not gp values.
-    const prices: PriceMap = {};
-    for (const item of dataset.items) {
-      if (item.geId !== undefined) prices[String(item.geId)] = { high: 1000 };
-    }
-
-    const plan = planRecipe(dataset, recipe, 20, prices, {}, DEFAULT_OPTIONS);
-    expect(plan.unpricedMaterials).toEqual([]);
+    expect(plan.unsourcedMaterials).toEqual([]);
 
     const historic = plan.requirements.find((r) => r.materialKey === 'historic')!;
     expect(historic.required).toBe(400); // 20 per shell x 20 shells
     expect(historic.sources.length).toBeGreaterThan(0);
-    expect(historic.best!.itemsToBuy).toBeGreaterThan(0);
+    expect(historic.best!.itemsNeeded).toBeGreaterThan(0);
 
     // Historic components are ancient-rarity and come via special materials.
     expect(historic.rarity).toBe('ancient');
@@ -354,12 +333,15 @@ describe('planRecipe against the shipped dataset', () => {
 
   it('scales requirements with the requested quantity', () => {
     const recipe = dataset.recipes.find((r) => r.name === 'Ancient weapon gizmo shell')!;
-    const prices: PriceMap = {};
-    for (const item of dataset.items) {
-      if (item.geId !== undefined) prices[String(item.geId)] = { high: 1000 };
-    }
-    const one = planRecipe(dataset, recipe, 1, prices, {});
-    const twenty = planRecipe(dataset, recipe, 20, prices, {});
+    const one = planRecipe(dataset, recipe, 1);
+    const twenty = planRecipe(dataset, recipe, 20);
     expect(one.requirements[0]!.required * 20).toBe(twenty.requirements[0]!.required);
+  });
+
+  it('needs no network access — the dataset carries everything', () => {
+    const recipe = dataset.recipes.find((r) => r.name === 'Ancient weapon gizmo shell')!;
+    const plan = planRecipe(dataset, recipe, 5);
+    // Buy limits come from the baked dataset, not a live call.
+    expect(plan.requirements.some((r) => r.best?.buyLimitWindows !== undefined)).toBe(true);
   });
 });

@@ -3,45 +3,43 @@
 An **Alt1 Toolkit plugin** that answers the question you'd otherwise open six wiki
 tabs for:
 
-> *I want to make 20 ancient weapon gizmo shells. Which items should I buy and
-> disassemble, and what will it cost me at current Grand Exchange prices?*
+> *I want to make 20 ancient weapon gizmo shells. What parts do I need, how many,
+> and what should I disassemble to get them?*
 
-Pick what you want to craft, enter a quantity, and it works out every component
-the recipe needs, finds every item in the game that can be disassembled for each
-one, ranks them by **gp per component** at live prices, and tells you how many
-to buy.
+Pick what you're making, enter a quantity, and it tells you every component the
+recipe needs and the best thing to disassemble for each.
+
+No prices, no accounts, no network. It works offline.
 
 ---
 
 ## What it does
 
-**Craft** — choose an Invention product and a quantity. For each component the
-recipe needs you get a recommended purchase, an estimated total, and the full
-ranked table of alternatives.
+**What do I need?** — choose an Invention product and a quantity. You get a plain
+list of every part it needs, then for each one the best item to disassemble and
+how many of them.
 
-**Component** — go straight to one component (Historic, Precise, Ancient…) and
-see every tradeable source ranked cheapest first.
+**One component** — go straight to a single component (Historic, Precise,
+Ancient…) and see everything that can be disassembled for it.
 
-**Perks** — choose one or two perks and a minimum rank. The solver searches
-material combinations, computes the **exact** probability of hitting them, and
-prices each combination using the cheapest disassembly source it found.
+**Perks** — choose one or two perks and a minimum rank. You get the material
+combinations most likely to produce them, with **exact** odds.
 
-Every table shows the same columns your friend asked for: item name, current GE
-price, chance of the component, expected components per disassembly, and average
-gp per component.
+### What "best" means
 
-### It also tells you when the cheapest answer is a trap
+The best item is the one with the **best odds** of giving you that component.
 
-- **Buy limits.** An item can be cheapest per component and still take four days
-  of buy-limit windows to acquire. That's shown next to the recommendation.
-- **Thin markets.** Items trading under 100/day are hidden by default.
-- **Stale prices.** Most RS3 items trade rarely — the median price in the API is
-  hours old and the slowest tenth is days old. Any price older than six hours is
-  labelled with its age on the row, because an illiquid item can look cheapest
-  purely because nobody has traded it recently.
-- **Lumpy purchases.** A crate yielding 100 components can win on gp-per-component
-  and still be the more expensive choice when you only need 40. The recommendation
-  is chosen by real total spend, not by unit price.
+The obvious alternative — most components per item — sounds better and is
+actively misleading without prices, because the highest-yielding source is
+almost always wildly expensive top-tier gear. Ranking by odds and breaking ties
+toward the lower-tier, non-upgraded item keeps the advice practical.
+
+You always see the full table, so if you'd rather trade more gp for fewer trips
+to the bank, the alternatives are right there.
+
+It also warns you when the Grand Exchange **buy limit** is the real obstacle —
+"disassemble 30,000 of these" is useless advice if you can only buy 1,000 every
+four hours. Buy limits ship in the dataset, so this needs no network access.
 
 ---
 
@@ -69,10 +67,8 @@ without Alt1.
 
 The plugin declares `"permissions": ""`. It does not read the screen, does not
 use the overlay, and does not read game state. It cannot send input to the game
-and does not talk to Jagex servers. It is a calculator that happens to live in
-an Alt1 window.
-
-Its only network request is a `GET` to the RuneScape Wiki's public price API.
+and does not talk to Jagex servers. It makes **no network requests at all** —
+the whole dataset is baked into the page at build time.
 
 ---
 
@@ -85,17 +81,15 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:5173>. The app runs fine as an ordinary web page —
-Alt1 is only needed for the in-game window.
+Then open <http://localhost:5173>.
 
 ```bash
-npm test         # 64 unit tests
+npm test         # 63 unit tests
 npm run typecheck
 npm run build    # -> dist/
 ```
 
-Print the same numbers the Craft tab shows, in your terminal, against live
-prices:
+Print the same answer in your terminal:
 
 ```bash
 npx tsx tools/demo.ts "Ancient weapon gizmo shell" 20
@@ -103,7 +97,7 @@ npx tsx tools/demo.ts "Ancient weapon gizmo shell" 20
 
 ### Refreshing the dataset
 
-The dataset is **baked at build time** and committed, so the app builds and runs
+The dataset is baked at build time and committed, so the app builds and runs
 without network access and can't be broken by the wiki being down. Refresh it
 when the game updates:
 
@@ -122,17 +116,16 @@ modules into `tools/dataset/.cache/` (a few minutes, cached afterwards);
 src/
   data/schema.ts        Dataset types, shared by the build and the app
   data/dataset.json     Baked dataset (committed)
-  engine/disassembly.ts Junk, material yields, cost-per-component, shopping lists
+  engine/disassembly.ts Junk, material yields, "what do I disassemble"
   engine/perks.ts       Exact gizmo perk probability solver
-  api/prices.ts         Live GE prices, cached in localStorage
   main.ts               UI
 tools/
   dataset/fetch.ts      Stage 1: pull upstream data into a local cache
   dataset/build.ts      Stage 2: transform into the shipped dataset
   dataset/lua.ts        Parser for the wiki's Lua data modules
   dataset/wikitext.ts   Parser for {{Disassembly}} and {{Infobox Recipe}}
-  demo.ts               Terminal smoke check against live prices
-tests/                  64 unit tests
+  demo.ts               Terminal version of the same answer
+tests/                  63 unit tests
 ```
 
 ---
@@ -166,9 +159,6 @@ level 75..89       ->  lookup table, 4.2% down to 0.3%
 level < 75         ->  100 - 1.1 x level
 ```
 
-Cost per component is then `price x itemQty / expected`, and the recommended
-purchase is whichever source costs least in total for the quantity you need.
-
 ### Perks
 
 A faithful port of `MediaWiki:Gadget-perkcalc-core.js`, the script behind the
@@ -190,8 +180,8 @@ comparison decides which perk wins when two have equal rank cost.
 
 ## Data sources and accuracy
 
-Everything Invention-related comes from the [RuneScape Wiki](https://runescape.wiki),
-which is available under [CC BY-NC-SA 3.0](https://runescape.wiki/w/RuneScape:Copyrights):
+Everything comes from the [RuneScape Wiki](https://runescape.wiki), available
+under [CC BY-NC-SA 3.0](https://runescape.wiki/w/RuneScape:Copyrights):
 
 | Source | Used for |
 | --- | --- |
@@ -201,13 +191,15 @@ which is available under [CC BY-NC-SA 3.0](https://runescape.wiki/w/RuneScape:Co
 | `MediaWiki:Gadget-perkcalc-data.js` | Perk thresholds, costs, material contributions |
 | `{{Disassembly}}` on ~11k item pages | Item level and special materials |
 | `{{Infobox Recipe}}` on ~1k pages | Invention recipes |
-| [`prices.runescape.wiki/api/v2/rs`](https://prices.runescape.wiki/rs) | Live prices, buy limits, volumes |
+| `prices.runescape.wiki/api/v2/rs/mapping` | Item ids and buy limits (build time only) |
 
 The dataset build **fails loudly** if the wiki changes a constant the perk engine
 depends on, rather than silently producing wrong odds.
 
 ### Known limitations
 
+- **No prices.** The tool cannot tell you the cheapest route, only the most
+  likely one. Cross-check the Grand Exchange before buying 30,000 of something.
 - **Perk rank cross-check drift (~1.2%).** The test suite validates our perk
   contributions against `Module:Perks/materials`, a table the wiki maintains by
   hand separately from the gadget data its live calculator uses. Eight materials
@@ -218,9 +210,8 @@ depends on, rather than silently producing wrong odds.
   junk by up to 20% at high ranks. The wiki's own calculator does not model it
   either, so our numbers match the wiki but are slightly pessimistic if you have
   it researched.
-- **Expected values, not guarantees.** Disassembly is random. Buying the
-  recommended quantity lands you on target *on average* — budget for variance.
-- Prices are what the API last observed, not what you will necessarily get filled at.
+- **Expected values, not guarantees.** Disassembly is random. The quantities are
+  averages — budget for variance.
 
 ---
 
