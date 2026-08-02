@@ -49,17 +49,21 @@ gp per component.
 
 ### For your friend (one click)
 
-Open this link in a browser with Alt1 installed:
+With Alt1 installed, click this link:
 
 ```
-alt1://addapp/https://<your-github-username>.github.io/<repo-name>/appconfig.json
+alt1://addapp/https://jinxstalock.github.io/rs3-invention-tracker/appconfig.json
 ```
 
-Or open the site in Alt1's own browser and click **Add app**.
+Or open <https://jinxstalock.github.io/rs3-invention-tracker/> in Alt1's own
+browser and click **Add app**.
 
-> Replace the URL with your GitHub Pages address once deployed. Alt1 identifies
-> an installed app by that `appconfig.json` URL, so **do not rename the repo
-> afterwards** — it breaks the install for everyone who already added it.
+> Alt1 identifies an installed app by that `appconfig.json` URL, so **do not
+> rename the repository** — it breaks the install for everyone who already
+> added it.
+
+It also runs as a plain website in any browser, if you just want the calculator
+without Alt1.
 
 ### Permissions: none
 
