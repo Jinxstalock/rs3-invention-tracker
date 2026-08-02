@@ -1,0 +1,528 @@
+/*
+ * Styling for a small Alt1 window (the app defaults to 520x760 and can be
+ * dragged much narrower), sitting on top of the game. Dark, dense, and
+ * readable at a glance mid-session — the tool exists to save a wiki trip, so
+ * the answer has to be visible without scrolling wherever possible.
+ */
+
+:root {
+  --bg: #0f1216;
+  --bg-raised: #171c22;
+  --bg-input: #0b0e12;
+  --border: #2a323c;
+  --text: #d9dee4;
+  --text-dim: #8b97a5;
+  --accent: #d8a24a;
+  --accent-dim: #7a5f2c;
+  --good: #6fbf73;
+  --warn: #d9a441;
+  --bad: #d76a6a;
+  --link: #7fb5e6;
+
+  --rarity-common: #9aa7b4;
+  --rarity-uncommon: #6fbf73;
+  --rarity-rare: #6ea8e0;
+  --rarity-ancient: #c98ae0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px/1.45 'Segoe UI',
+    system-ui,
+    sans-serif;
+  overflow: hidden;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* ---- Top bar ---- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.price-status {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.price-status.stale {
+  color: var(--warn);
+}
+
+.price-status.error {
+  color: var(--bad);
+}
+
+.icon-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 2px 7px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.icon-btn:hover {
+  color: var(--text);
+  border-color: var(--accent-dim);
+}
+
+.icon-btn.spinning {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- Tabs ---- */
+
+.tabs {
+  display: flex;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.tab {
+  flex: 1;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  padding: 7px 4px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.tab[aria-selected='true'] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+/* ---- Settings ---- */
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.settings label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.settings input[type='number'] {
+  width: 48px;
+}
+
+.hint {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-size: 9px;
+  cursor: help;
+  color: var(--text-dim);
+}
+
+/* ---- Inputs ---- */
+
+input,
+select,
+button {
+  font-family: inherit;
+}
+
+input[type='search'],
+input[type='number'],
+select {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 5px 7px;
+  font-size: 12px;
+}
+
+input[type='search']:focus,
+input[type='number']:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent-dim);
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+/* ---- Views ---- */
+
+main {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.view {
+  padding: 9px 10px 16px;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.row.wrap {
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.row > input[type='search'] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.qty {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.qty input {
+  width: 58px;
+}
+
+/* ---- Suggestions ---- */
+
+.suggestions {
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-raised);
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.suggestion {
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  border-bottom: 1px solid rgba(42, 50, 60, 0.5);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.suggestion:last-child {
+  border-bottom: none;
+}
+
+.suggestion:hover,
+.suggestion.active {
+  background: #202832;
+}
+
+.suggestion .meta {
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* ---- Output ---- */
+
+.output {
+  margin-top: 10px;
+}
+
+.placeholder {
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 14px 2px;
+  line-height: 1.6;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-raised);
+  margin-bottom: 9px;
+  overflow: hidden;
+}
+
+.card-head {
+  padding: 6px 9px;
+  background: #1c232b;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-title {
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.card-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.card-body {
+  padding: 7px 9px;
+}
+
+.summary {
+  border: 1px solid var(--accent-dim);
+  background: #1d1a12;
+}
+
+.summary .big {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* ---- Tables ---- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+th {
+  text-align: right;
+  font-weight: 500;
+  color: var(--text-dim);
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+
+td {
+  text-align: right;
+  padding: 3px 5px;
+  border-bottom: 1px solid rgba(42, 50, 60, 0.4);
+  white-space: nowrap;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+tbody tr.best {
+  background: rgba(216, 162, 74, 0.09);
+}
+
+td.name {
+  white-space: normal;
+  word-break: break-word;
+  min-width: 90px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+.good {
+  color: var(--good);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+/* ---- Badges ---- */
+
+.badge {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 15px;
+  border: 1px solid currentColor;
+  vertical-align: middle;
+}
+
+.rarity-common {
+  color: var(--rarity-common);
+}
+
+.rarity-uncommon {
+  color: var(--rarity-uncommon);
+}
+
+.rarity-rare {
+  color: var(--rarity-rare);
+}
+
+.rarity-ancient {
+  color: var(--rarity-ancient);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 11px;
+  background: #202832;
+  border: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.chip button {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.chip button:hover {
+  color: var(--bad);
+}
+
+/* ---- Notes ---- */
+
+.note {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-top: 5px;
+  line-height: 1.5;
+}
+
+.note.warning {
+  color: var(--warn);
+}
+
+/* ---- Footer ---- */
+
+.footer {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 10px;
+  color: var(--text-dim);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.footer a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.footer a:hover {
+  text-decoration: underline;
+}
+
+.sep {
+  opacity: 0.5;
+}
+
+/* Narrow windows: let the tables breathe by hiding secondary columns. */
+@media (max-width: 400px) {
+  .settings {
+    font-size: 10px;
+    gap: 4px 8px;
+  }
+
+  .optional {
+    display: none;
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "appName": "RS3 Invention Tracker",
+  "description": "Disassembly and gizmo perk planner driven by live Grand Exchange prices. Pick what you want to craft, get the cheapest items to buy and disassemble.",
+  "appUrl": "./index.html",
+  "configUrl": "./appconfig.json",
+  "iconUrl": "./icon.png",
+  "defaultWidth": 520,
+  "defaultHeight": 760,
+  "minWidth": 340,
+  "minHeight": 420,
+  "maxWidth": 1000,
+  "maxHeight": 1400,
+  "permissions": ""
+}

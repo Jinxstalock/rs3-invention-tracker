@@ -1,0 +1,28 @@
+{
+  "name": "rs3-invention-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Alt1 plugin: RS3 Invention disassembly and gizmo perk planner driven by live Grand Exchange prices",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "data:fetch": "tsx tools/dataset/fetch.ts",
+    "data:build": "tsx tools/dataset/build.ts",
+    "data": "npm run data:fetch && npm run data:build"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

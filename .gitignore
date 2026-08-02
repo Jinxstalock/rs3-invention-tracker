@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+.vite/
+
+# Raw wiki module dumps pulled by `npm run data:fetch`.
+# These are inputs to the dataset build, not source. The built dataset
+# (src/data/dataset.json) IS committed so the plugin builds without network.
+tools/dataset/.cache/

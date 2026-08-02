@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    /* The Alt1 toolkit embeds a Chromium (CEF) build. ES2019 is a deliberately
+       conservative baseline that every shipped Alt1 version can execute. */
+    "target": "ES2019",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    /* Vite and tsx both resolve explicit .ts specifiers; nothing is emitted. */
+    "allowImportingTsExtensions": true,
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "exactOptionalPropertyTypes": false,
+
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["vite/client"]
+  },
+  "include": ["src", "tools", "tests"]
+}
