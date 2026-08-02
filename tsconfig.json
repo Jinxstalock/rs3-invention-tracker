@@ -23,7 +23,10 @@
 
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["vite/client"]
+    /* "node" is required by the build scripts under tools/; naming types
+       explicitly stops a hoisted transitive @types package from making the
+       local typecheck pass while CI's clean install fails. */
+    "types": ["vite/client", "node"]
   },
   "include": ["src", "tools", "tests"]
 }

@@ -20,6 +20,7 @@
     "data": "npm run data:fetch && npm run data:build"
   },
   "devDependencies": {
+    "@types/node": "^26.1.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
